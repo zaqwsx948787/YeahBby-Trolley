@@ -463,6 +463,18 @@
 
         <div id="offlineLobbyPlayerList" class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-52 overflow-y-auto pr-1"></div>
 
+        <!-- 回合數結束門檻設定（線下單機版） -->
+        <div class="p-4 rounded-2xl bg-[#fbf7ef] border-2 border-zinc-900 space-y-2.5">
+          <div class="text-xs sm:text-sm font-black text-zinc-900">🏁 設定幾回合結束？（1 回合＝1 位司機）</div>
+          <div id="offlineRoundLimitBtns" class="grid grid-cols-3 sm:grid-cols-5 gap-2">
+            <button type="button" onclick="setOfflineRoundLimit('one_loop')" data-limit="one_loop" class="py-2 px-1 rounded-xl brutal-btn text-[11px] sm:text-xs font-black cursor-pointer bg-yellow-300 text-zinc-900">1 輪 (各1次)</button>
+            <button type="button" onclick="setOfflineRoundLimit(3)" data-limit="3" class="py-2 px-1 rounded-xl brutal-btn text-[11px] sm:text-xs font-black cursor-pointer bg-white text-zinc-600">3 回合</button>
+            <button type="button" onclick="setOfflineRoundLimit(5)" data-limit="5" class="py-2 px-1 rounded-xl brutal-btn text-[11px] sm:text-xs font-black cursor-pointer bg-white text-zinc-600">5 回合</button>
+            <button type="button" onclick="setOfflineRoundLimit(8)" data-limit="8" class="py-2 px-1 rounded-xl brutal-btn text-[11px] sm:text-xs font-black cursor-pointer bg-white text-zinc-600">8 回合</button>
+            <button type="button" onclick="setOfflineRoundLimit(0)" data-limit="0" class="py-2 px-1 rounded-xl brutal-btn text-[11px] sm:text-xs font-black cursor-pointer bg-white text-zinc-600">∞ 無限</button>
+          </div>
+        </div>
+
         <button
           type="button"
           onclick="startOfflineGame()"
@@ -718,7 +730,7 @@
     ];
 
     const DEVIL_CARDS = [
-      // 🏛️ 台灣政壇全體中立全放地獄（11 位）
+      // 🏛️ 台灣政壇全體中立全放地獄（12 位）
       { emoji: '⚡', title: '賴清德', desc: '大罷免 32:0 慘敗、遭藍白提案彈劾，今天在國防大學演講談挺國軍還被 2 少校當場笑出來' },
       { emoji: '⚖️', title: '苗博雅', desc: '堅持廢除死刑主張，常在政論節目與網路掀起正反兩極大論戰' },
       { emoji: '🏛️', title: '柯文哲', desc: '捲入京華城容積率案與政治獻金風暴遭羈押重判的前台北市長' },
@@ -1054,6 +1066,20 @@
       return picked;
     }
 
+    function renderCardItemHTML(card, badgeText, badgeCls, bgCls) {
+      if (!card) return '';
+      return `
+        <div class="p-3 rounded-2xl border-2 border-zinc-900 ${bgCls} space-y-1">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xl leading-none">${card.emoji || '🃏'}</span>
+            <span class="px-2 py-0.5 rounded-md border border-zinc-900 text-[10px] font-black ${badgeCls}">${badgeText}</span>
+          </div>
+          <div class="font-black text-xs sm:text-sm text-zinc-900 leading-snug">${escapeHtml(card.title)}</div>
+          <div class="text-[11px] font-medium text-zinc-700 leading-relaxed">${escapeHtml(card.desc)}</div>
+        </div>
+      `;
+    }
+
     window.handleCreateRoom = async function () {
       if (!currentUser || !db) {
         showToast('💡 尚未連線雲端，可先切換「📱 線下聚會（單機版）」直接玩！');
@@ -1086,7 +1112,8 @@
           createdAt: Date.now(),
           updatedAt: Date.now(),
           roundNum: 0,
-          phase: 'lobby_wait', // 'lobby_wait' | 'picking' | 'debate' | 'verdict'
+          roundLimit: 'one_loop', // 'one_loop' | 3 | 5 | 8 | 0 (無限)
+          phase: 'lobby_wait', // 'lobby_wait' | 'picking' | 'debate' | 'verdict' | 'game_over'
           driverIndex: 0,
           roundState: null,
           players: {
@@ -1229,7 +1256,6 @@
       const driverIdx = (currentRoomData.driverIndex || 0) % players.length;
       const driver = players[driverIdx];
 
-      // 其餘玩家隨機洗牌平分成 A 隊與 B 隊
       const lawyers = players.filter(p => p.uid !== driver.uid);
       for (let i = lawyers.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
@@ -1239,7 +1265,6 @@
       const teamAUids = lawyers.slice(0, mid).map(p => p.uid);
       const teamBUids = lawyers.slice(mid).map(p => p.uid);
 
-      // 系統先幫 A 軌道與 B 軌道各抽 1 張公開的天使基礎牌
       const baseAngels = drawRandomCards(ANGEL_CARDS, 2);
 
       const roundState = {
@@ -1251,16 +1276,16 @@
         trackA: {
           baseAngel: baseAngels[0],
           addedAngel: null,
-          sabotageDevil: null // 由 B 隊塞過來的惡魔牌
+          sabotageDevil: null
         },
         trackB: {
           baseAngel: baseAngels[1],
           addedAngel: null,
-          sabotageDevil: null // 由 A 隊塞過來的惡魔牌
+          sabotageDevil: null
         },
         teamASubmitted: false,
         teamBSubmitted: false,
-        crashedTrack: null // 'A' | 'B'
+        crashedTrack: null
       };
 
       try {
@@ -1307,12 +1332,12 @@
       const updates = { updatedAt: Date.now() };
       if (team === 'A') {
         updates['roundState.trackA.addedAngel'] = chosenAngel;
-        updates['roundState.trackB.sabotageDevil'] = chosenDevil; // A 隊把惡魔牌塞給 B 隊！
+        updates['roundState.trackB.sabotageDevil'] = chosenDevil;
         updates['roundState.teamASubmitted'] = true;
         if (rs.teamBSubmitted) updates['phase'] = 'debate';
       } else {
         updates['roundState.trackB.addedAngel'] = chosenAngel;
-        updates['roundState.trackA.sabotageDevil'] = chosenDevil; // B 隊把惡魔牌塞給 A 隊！
+        updates['roundState.trackA.sabotageDevil'] = chosenDevil;
         updates['roundState.teamBSubmitted'] = true;
         if (rs.teamASubmitted) updates['phase'] = 'debate';
       }
@@ -1360,29 +1385,70 @@
       if (!currentUser || !currentRoomCode || !currentRoomData) return;
       if (currentRoomData.hostUid !== currentUser.uid) return;
       const players = getSortedPlayers(currentRoomData);
-      const updates = { updatedAt: Date.now() };
+      const updates = {
+        roundNum: 0,
+        driverIndex: 0,
+        phase: 'lobby_wait',
+        roundState: null,
+        updatedAt: Date.now()
+      };
       players.forEach(p => { updates[`players.${p.uid}.tokens`] = 0; });
       try {
         await updateDoc(getRoomDocRef(currentRoomCode), updates);
-        showToast('📊 已重置全體死亡代幣！');
+        showToast('📊 已重置全體死亡代幣與回合數！');
       } catch (e) {}
     };
 
-    // ==================== 8. 渲染線上多人法庭畫面 ====================
-    function renderCardItemHTML(card, badgeText, badgeClass, cardBgClass) {
-      if (!card) return '';
-      return `
-        <div class="p-3 rounded-2xl border-2 border-zinc-900 ${cardBgClass} space-y-1 text-left">
-          <div class="flex items-center justify-between gap-1">
-            <span class="text-xl sm:text-2xl">${card.emoji}</span>
-            <span class="px-2 py-0.5 rounded-md border border-zinc-900 text-[10px] font-black ${badgeClass}">
-              ${badgeText}
-            </span>
-          </div>
-          <div class="font-black text-xs sm:text-sm text-zinc-900 leading-snug">${escapeHtml(card.title)}</div>
-          <div class="text-[11px] font-bold text-zinc-600 leading-snug">${escapeHtml(card.desc)}</div>
-        </div>
-      `;
+    window.setOnlineRoundLimit = async function (limit) {
+      if (!currentUser || !currentRoomCode || !currentRoomData) return;
+      try {
+        await updateDoc(getRoomDocRef(currentRoomCode), {
+          roundLimit: limit,
+          updatedAt: Date.now()
+        });
+        playTone(580, 'sine', 0.06, 0.1);
+      } catch (e) {}
+    };
+
+    window.showOnlineGameOver = async function () {
+      if (!currentUser || !currentRoomCode) return;
+      try {
+        await updateDoc(getRoomDocRef(currentRoomCode), {
+          phase: 'game_over',
+          updatedAt: Date.now()
+        });
+        playTone(660, 'triangle', 0.18, 0.16, 0);
+        playTone(880, 'triangle', 0.25, 0.18, 0.15);
+      } catch (e) {}
+    };
+
+    window.rematchOnlineGame = async function () {
+      if (!currentUser || !currentRoomCode || !currentRoomData) return;
+      const players = getSortedPlayers(currentRoomData);
+      const updates = {
+        roundNum: 0,
+        driverIndex: 0,
+        phase: 'lobby_wait',
+        roundState: null,
+        updatedAt: Date.now()
+      };
+      players.forEach(p => { updates[`players.${p.uid}.tokens`] = 0; });
+      try {
+        await updateDoc(getRoomDocRef(currentRoomCode), updates);
+        showToast('🔄 已重置分數，準備再戰一局！');
+      } catch (e) {}
+    };
+
+    function getResolvedMaxRounds(limit, playerCount) {
+      if (limit === 0 || limit === '0') return 0; // 無限
+      if (limit === 'one_loop' || !limit) return Math.max(1, playerCount);
+      return Number(limit) || 0;
+    }
+
+    function formatRoundProgressText(currentRound, limit, playerCount) {
+      const maxR = getResolvedMaxRounds(limit, playerCount);
+      if (maxR === 0) return `第 ${currentRound} 回合（∞ 無限）`;
+      return `第 ${currentRound} / ${maxR} 回合`;
     }
 
     function renderOnlineRoom() {
@@ -1402,7 +1468,7 @@
         let roleBadge = '';
         let cardStyle = 'bg-[#fbf7ef]';
 
-        if (rs && phase !== 'lobby_wait') {
+        if (rs && phase !== 'lobby_wait' && phase !== 'game_over') {
           if (p.uid === rs.driverUid) {
             roleBadge = `<span class="px-1.5 py-0.5 rounded bg-amber-300 border border-zinc-900 text-[10px] font-black text-zinc-900">👑 司機</span>`;
             cardStyle = 'bg-amber-200 shadow-[3px_3px_0px_#18181b]';
@@ -1432,8 +1498,68 @@
 
       const stage = document.getElementById('mainGameStage');
 
+      // 最終結算排行榜（game_over）
+      if (phase === 'game_over') {
+        const ranked = [...players].sort((a, b) => (a.tokens || 0) - (b.tokens || 0));
+        const rowsHTML = ranked.map((p, idx) => {
+          const medal = idx === 0 ? '👑' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`;
+          const rowBg = idx === 0 ? 'bg-yellow-300 shadow-[3px_3px_0px_#18181b]' : 'bg-[#fbf7ef]';
+          return `
+            <div class="flex items-center justify-between p-3.5 rounded-2xl border-2 border-zinc-900 ${rowBg}">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <span class="text-xl shrink-0">${medal}</span>
+                <span class="font-black text-sm sm:text-base text-zinc-900 truncate">${escapeHtml(p.name)}</span>
+                ${idx === 0 ? '<span class="px-2 py-0.5 rounded bg-zinc-900 text-yellow-300 text-[10px] font-black shrink-0">道德聖人</span>' : ''}
+              </div>
+              <span class="font-num font-black text-rose-600 text-sm sm:text-base shrink-0">💀 × ${p.tokens || 0}</span>
+            </div>
+          `;
+        }).join('');
+
+        stage.innerHTML = `
+          <div class="max-w-lg mx-auto text-center space-y-5 py-3">
+            <div class="space-y-1">
+              <span class="inline-block px-3 py-1 rounded-full bg-yellow-300 border-2 border-zinc-900 text-xs font-black text-zinc-900">
+                🏆 終審結算排行榜
+              </span>
+              <h3 class="text-2xl sm:text-3xl font-black text-zinc-900">本局正式休庭！</h3>
+              <p class="text-xs sm:text-sm font-bold text-zinc-500">💀 死亡代幣最少的人榮獲最終勝利！</p>
+            </div>
+            <div class="space-y-2.5">${rowsHTML}</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <button type="button" onclick="rematchOnlineGame()" class="py-3.5 px-5 rounded-2xl brutal-btn bg-emerald-400 hover:bg-emerald-300 text-zinc-900 font-black text-sm sm:text-base cursor-pointer">
+                🔄 同班人馬再戰一局
+              </button>
+              <button type="button" onclick="openLeaveConfirmModal()" class="py-3.5 px-5 rounded-2xl brutal-btn bg-white hover:bg-zinc-100 text-zinc-900 font-black text-sm sm:text-base cursor-pointer">
+                🏠 回到大廳
+              </button>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
       // 階段 1：等待開庭
       if (phase === 'lobby_wait' || !rs) {
+        const curLimit = currentRoomData.roundLimit !== undefined ? currentRoomData.roundLimit : 'one_loop';
+        const limitOptions = [
+          { val: 'one_loop', label: '1 輪 (各1次)' },
+          { val: 3, label: '3 回合' },
+          { val: 5, label: '5 回合' },
+          { val: 8, label: '8 回合' },
+          { val: 0, label: '∞ 無限' }
+        ];
+        const limitBtnsHTML = limitOptions.map(opt => {
+          const active = String(curLimit) === String(opt.val);
+          const onclickVal = typeof opt.val === 'string' ? `'${opt.val}'` : opt.val;
+          return `
+            <button type="button" onclick="setOnlineRoundLimit(${onclickVal})"
+              class="py-2 px-1 rounded-xl brutal-btn text-[11px] sm:text-xs font-black cursor-pointer ${active ? 'bg-yellow-300 text-zinc-900' : 'bg-white text-zinc-600'}">
+              ${opt.label}
+            </button>
+          `;
+        }).join('');
+
         stage.innerHTML = `
           <div class="max-w-xl mx-auto text-center space-y-5 py-4">
             <div class="text-5xl trolley-idle select-none">🚃💨</div>
@@ -1448,6 +1574,12 @@
                 點右上角「🎟️ 複製房號」邀請朋友進來，系統會自動分派「電車司機」與「左右軌道隊伍」！
               </p>
             </div>
+
+            <div class="p-4 rounded-2xl bg-[#fbf7ef] border-2 border-zinc-900 space-y-2.5 text-left">
+              <div class="text-xs sm:text-sm font-black text-zinc-900">🏁 設定幾回合結束？（1 回合＝1 位司機）</div>
+              <div class="grid grid-cols-3 sm:grid-cols-5 gap-2">${limitBtnsHTML}</div>
+            </div>
+
             <button
               type="button"
               onclick="startNewOnlineRound()"
@@ -1566,14 +1698,13 @@
           <div class="space-y-5">
             <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b-2 border-zinc-900/15">
               <span class="px-3 py-1 rounded-full bg-yellow-300 border-2 border-zinc-900 text-xs font-black text-zinc-900">
-                第 ${rs.roundNum} 回合・秘密出牌階段
+                ${formatRoundProgressText(rs.roundNum, currentRoomData.roundLimit, players.length)}・秘密出牌階段
               </span>
               <span class="text-xs font-black text-zinc-700">
                 👑 本回合電車司機：<strong class="text-rose-600">${escapeHtml(rs.driverName)}</strong>
               </span>
             </div>
 
-            <!-- 兩條軌道目前公開的基礎天使牌預覽 -->
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div class="p-3.5 rounded-2xl border-2 border-zinc-900 bg-white space-y-2">
                 <div class="flex items-center justify-between">
@@ -1601,6 +1732,8 @@
       // 階段 3 & 4：法庭辯論（debate）與 電車衝撞揭曉（verdict）
       const isVerdict = phase === 'verdict';
       const crashed = rs.crashedTrack;
+      const maxRounds = getResolvedMaxRounds(currentRoomData.roundLimit, players.length);
+      const isFinalRound = maxRounds > 0 && rs.roundNum >= maxRounds;
       const trolleyAnimClass = !isVerdict
         ? 'trolley-idle'
         : crashed === 'A'
@@ -1609,17 +1742,15 @@
 
       stage.innerHTML = `
         <div class="space-y-5">
-          <!-- 頂部狀態橫幅 -->
           <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b-2 border-zinc-900/15">
             <span class="px-3 py-1 rounded-full border-2 border-zinc-900 text-xs font-black ${isVerdict ? 'bg-rose-400 text-zinc-900' : 'bg-amber-300 text-zinc-900'}">
-              ${isVerdict ? `💥 判決出爐！失控電車撞向【${crashed} 軌道】！` : '🗣️ 法庭辯論時間！兩隊開始向司機道德綁架！'}
+              ${isVerdict ? `💥 判決出爐！失控電車撞向【${crashed} 軌道】！` : `${formatRoundProgressText(rs.roundNum, currentRoomData.roundLimit, players.length)}・🗣️ 法庭辯論時間！`}
             </span>
             <span class="text-xs font-black text-zinc-700">
               👑 電車司機：<strong class="text-rose-600">${escapeHtml(rs.driverName)}</strong>
             </span>
           </div>
 
-          <!-- 中央失控電車動畫舞台 -->
           <div class="relative py-3 text-center select-none">
             <div class="inline-flex flex-col items-center">
               <div class="text-5xl sm:text-6xl ${trolleyAnimClass} z-10">🚃</div>
@@ -1627,9 +1758,7 @@
             </div>
           </div>
 
-          <!-- 左右兩條鐵軌完整 3 張牌對決 -->
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <!-- A 軌道 -->
             <div class="p-4 rounded-3xl border-3 border-zinc-900 space-y-2.5 transition ${
               isVerdict && crashed === 'A'
                 ? 'bg-rose-200 track-smashed shadow-[5px_5px_0px_#e11d48]'
@@ -1646,7 +1775,6 @@
               ${renderCardItemHTML(rs.trackA.sabotageDevil, '😈 對手偷塞惡魔', 'bg-rose-400 text-zinc-900', 'devil-card-bg bg-rose-50')}
             </div>
 
-            <!-- B 軌道 -->
             <div class="p-4 rounded-3xl border-3 border-zinc-900 space-y-2.5 transition ${
               isVerdict && crashed === 'B'
                 ? 'bg-rose-200 track-smashed shadow-[5px_5px_0px_#e11d48]'
@@ -1664,7 +1792,6 @@
             </div>
           </div>
 
-          <!-- 底部操作按鈕：辯論中顯示司機操縱桿 / 判決後顯示下一回合 -->
           ${!isVerdict ? (
             isDriver ? `
               <div class="p-4 sm:p-5 rounded-2xl bg-amber-200 border-2 border-zinc-900 space-y-3 text-center">
@@ -1686,12 +1813,19 @@
                 <p class="text-xs font-bold text-zinc-500">趕快開麥克風或打字向司機拉票，死命攻擊對面那張惡魔牌！</p>
               </div>
             `
-          ) : `
-            <button type="button" onclick="startNewOnlineRound()"
-              class="w-full py-4 px-6 rounded-2xl brutal-btn bg-emerald-400 hover:bg-emerald-300 text-zinc-900 font-black text-base sm:text-lg cursor-pointer">
-              🔄 換下一位司機，開啟第 ${rs.roundNum + 1} 回合！
-            </button>
-          `}
+          ) : (
+            isFinalRound ? `
+              <button type="button" onclick="showOnlineGameOver()"
+                class="w-full py-4 px-6 rounded-2xl brutal-btn bg-yellow-300 hover:bg-yellow-200 text-zinc-900 font-black text-base sm:text-lg cursor-pointer">
+                🏆 查看最終結算排行榜！
+              </button>
+            ` : `
+              <button type="button" onclick="startNewOnlineRound()"
+                class="w-full py-4 px-6 rounded-2xl brutal-btn bg-emerald-400 hover:bg-emerald-300 text-zinc-900 font-black text-base sm:text-lg cursor-pointer">
+                🔄 換下一位司機，開啟第 ${rs.roundNum + 1} 回合！
+              </button>
+            `
+          )}
         </div>
       `;
     }
@@ -1701,8 +1835,9 @@
     let offlineState = {
       players: [], // { id, name, tokens }
       roundNum: 0,
+      roundLimit: 'one_loop', // 'one_loop' | 3 | 5 | 8 | 0
       driverIndex: 0,
-      phase: 'ready', // 'ready' | 'pass_A' | 'pick_A' | 'pass_B' | 'pick_B' | 'debate' | 'verdict'
+      phase: 'ready', // 'ready' | 'pass_A' | 'pick_A' | 'pass_B' | 'pick_B' | 'debate' | 'verdict' | 'game_over'
       round: null
     };
 
@@ -1763,6 +1898,7 @@
       input.value = '';
       saveOfflinePlayers();
       renderOfflineLobbyPlayers();
+      playTone(620, 'sine', 0.06, 0.1);
     };
 
     window.removeOfflinePlayer = function (id) {
@@ -1772,40 +1908,78 @@
     };
 
     window.fillOfflineSamplePlayers = function () {
-      ['阿哲', '小美', '凱文', '婷婷'].forEach(name => {
+      const samples = ['阿哲', '小美', '凱文', '婷婷'];
+      samples.forEach(name => {
         if (!offlineState.players.some(p => p.name === name)) {
           offlineState.players.push({ id: Date.now() + Math.random(), name, tokens: 0 });
         }
       });
       saveOfflinePlayers();
       renderOfflineLobbyPlayers();
+      showToast('✨ 已補入範例玩家！');
     };
 
     function renderOfflineLobbyPlayers() {
       const countEl = document.getElementById('offlineLobbyCount');
       const listEl = document.getElementById('offlineLobbyPlayerList');
       if (!countEl || !listEl) return;
+
       countEl.textContent = offlineState.players.length;
+      if (offlineState.players.length === 0) {
+        listEl.innerHTML = `<div class="col-span-full text-center py-4 text-xs font-bold text-zinc-400">請輸入至少 3 位現場玩家名字</div>`;
+        return;
+      }
+
       listEl.innerHTML = offlineState.players.map((p, idx) => `
         <div class="flex items-center justify-between p-2.5 rounded-xl bg-[#fbf7ef] border-2 border-zinc-900">
-          <span class="font-black text-sm text-zinc-900 truncate">${idx + 1}. ${escapeHtml(p.name)}</span>
-          <button type="button" onclick="removeOfflinePlayer(${p.id})" class="w-6 h-6 rounded-lg bg-white hover:bg-rose-200 border border-zinc-900 text-xs font-black text-zinc-700 cursor-pointer">✕</button>
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="font-num text-xs font-black text-zinc-400">${idx + 1}.</span>
+            <span class="font-black text-sm text-zinc-900 truncate">${escapeHtml(p.name)}</span>
+          </div>
+          <button
+            type="button"
+            onclick="removeOfflinePlayer(${p.id})"
+            class="w-6 h-6 rounded-lg bg-white hover:bg-rose-200 border border-zinc-900 text-xs font-black text-zinc-700 cursor-pointer shrink-0"
+          >✕</button>
         </div>
       `).join('');
     }
 
+    window.setOfflineRoundLimit = function (limit) {
+      offlineState.roundLimit = limit;
+      const container = document.getElementById('offlineRoundLimitBtns');
+      if (container) {
+        container.querySelectorAll('button').forEach(btn => {
+          const active = String(btn.dataset.limit) === String(limit);
+          btn.className = `py-2 px-1 rounded-xl brutal-btn text-[11px] sm:text-xs font-black cursor-pointer ${active ? 'bg-yellow-300 text-zinc-900' : 'bg-white text-zinc-600'}`;
+        });
+      }
+      playTone(580, 'sine', 0.06, 0.1);
+    };
+
     window.startOfflineGame = function () {
       if (offlineState.players.length < 3) {
-        showToast('⚠️ 線下聚會至少需要 3 位玩家（1 司機 + 兩隊）喔！');
+        showToast('⚠️ 線下聚會至少需要 3 位玩家（1 司機 + A 隊 + B 隊）喔！');
         return;
       }
-      offlineState.phase = 'ready';
+      offlineState.roundNum = 0;
+      offlineState.driverIndex = 0;
       pushViewHistoryState('offline');
+
       document.getElementById('lobbyView').classList.add('hidden');
       document.getElementById('roomView').classList.add('hidden');
       document.getElementById('offlineGameView').classList.remove('hidden');
       document.getElementById('connectionBadge').classList.add('hidden');
       document.getElementById('headerOfflineControls').classList.remove('hidden');
+
+      startOfflineRound();
+    };
+
+    window.rematchOfflineGame = function () {
+      offlineState.players.forEach(p => { p.tokens = 0; });
+      offlineState.roundNum = 0;
+      offlineState.driverIndex = 0;
+      saveOfflinePlayers();
       startOfflineRound();
     };
 
@@ -1916,7 +2090,7 @@
       document.getElementById('offlinePlayersStrip').innerHTML = players.map(p => {
         let badge = '';
         let bg = 'bg-[#fbf7ef]';
-        if (r) {
+        if (r && phase !== 'game_over') {
           if (p.id === r.driver.id) {
             badge = `<span class="px-1.5 py-0.5 rounded bg-amber-300 border border-zinc-900 text-[10px] font-black text-zinc-900">👑 司機</span>`;
             bg = 'bg-amber-200 shadow-[3px_3px_0px_#18181b]';
@@ -1941,6 +2115,47 @@
       }).join('');
 
       const stage = document.getElementById('offlineMainStage');
+
+      if (phase === 'game_over') {
+        const ranked = [...players].sort((a, b) => (a.tokens || 0) - (b.tokens || 0));
+        const rowsHTML = ranked.map((p, idx) => {
+          const medal = idx === 0 ? '👑' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`;
+          const rowBg = idx === 0 ? 'bg-yellow-300 shadow-[3px_3px_0px_#18181b]' : 'bg-[#fbf7ef]';
+          return `
+            <div class="flex items-center justify-between p-3.5 rounded-2xl border-2 border-zinc-900 ${rowBg}">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <span class="text-xl shrink-0">${medal}</span>
+                <span class="font-black text-sm sm:text-base text-zinc-900 truncate">${escapeHtml(p.name)}</span>
+                ${idx === 0 ? '<span class="px-2 py-0.5 rounded bg-zinc-900 text-yellow-300 text-[10px] font-black shrink-0">道德聖人</span>' : ''}
+              </div>
+              <span class="font-num font-black text-rose-600 text-sm sm:text-base shrink-0">💀 × ${p.tokens || 0}</span>
+            </div>
+          `;
+        }).join('');
+
+        stage.innerHTML = `
+          <div class="max-w-lg mx-auto text-center space-y-5 py-3">
+            <div class="space-y-1">
+              <span class="inline-block px-3 py-1 rounded-full bg-yellow-300 border-2 border-zinc-900 text-xs font-black text-zinc-900">
+                🏆 終審結算排行榜
+              </span>
+              <h3 class="text-2xl sm:text-3xl font-black text-zinc-900">本局正式休庭！</h3>
+              <p class="text-xs sm:text-sm font-bold text-zinc-500">💀 死亡代幣最少的人榮獲最終勝利！</p>
+            </div>
+            <div class="space-y-2.5">${rowsHTML}</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <button type="button" onclick="rematchOfflineGame()" class="py-3.5 px-5 rounded-2xl brutal-btn bg-emerald-400 hover:bg-emerald-300 text-zinc-900 font-black text-sm sm:text-base cursor-pointer">
+                🔄 同班人馬再戰一局
+              </button>
+              <button type="button" onclick="exitOfflineMode()" class="py-3.5 px-5 rounded-2xl brutal-btn bg-white hover:bg-zinc-100 text-zinc-900 font-black text-sm sm:text-base cursor-pointer">
+                🏠 回到大廳
+              </button>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
       if (!r) return;
       const namesA = r.teamA.map(x => escapeHtml(x.name)).join('、');
       const namesB = r.teamB.map(x => escapeHtml(x.name)).join('、');
@@ -1951,7 +2166,7 @@
         stage.innerHTML = `
           <div class="max-w-lg mx-auto text-center space-y-5 py-6">
             <span class="inline-block px-3 py-1 rounded-full border-2 border-zinc-900 text-xs font-black ${isA ? 'bg-sky-300 text-zinc-900' : 'bg-rose-300 text-zinc-900'}">
-              第 ${r.roundNum} 回合・防偷看傳手機階段
+              ${formatRoundProgressText(r.roundNum, offlineState.roundLimit, players.length)}・防偷看傳手機階段
             </span>
             <div class="text-5xl">🙈📱</div>
             <h3 class="text-2xl sm:text-3xl font-black text-zinc-900">
@@ -1977,63 +2192,77 @@
         const pickedA = isA ? r.pickedA_angel : r.pickedB_angel;
         const pickedD = isA ? r.pickedA_devil : r.pickedB_devil;
         const baseOwn = isA ? r.trackA.baseAngel : r.trackB.baseAngel;
+        const myTeamLabel = isA ? '🅰️ 左側 A 軌道' : '🅱️ 右側 B 軌道';
+        const oppTeamLabel = isA ? '🅱️ 右側 B 軌道' : '🅰️ 左側 A 軌道';
 
         const angelHTML = angels.map((c, idx) => `
           <button type="button" onclick="pickOfflineHand('${isA ? 'A' : 'B'}', 'angel', ${idx})"
-            class="p-3 rounded-2xl brutal-btn text-left cursor-pointer space-y-1 ${pickedA === idx ? 'bg-sky-300 ring-2 ring-zinc-900' : 'bg-white'}">
-            <div class="text-xl">${c.emoji}</div>
+            class="p-3 rounded-2xl brutal-btn text-left cursor-pointer space-y-1 ${pickedA === idx ? 'bg-sky-300 ring-2 ring-zinc-900' : 'bg-white hover:bg-sky-50'}">
+            <div class="flex items-center justify-between">
+              <span class="text-xl">${c.emoji}</span>
+              ${pickedA === idx ? '<span class="px-1.5 py-0.5 rounded bg-zinc-900 text-yellow-300 text-[10px] font-black">已選</span>' : ''}
+            </div>
             <div class="font-black text-xs text-zinc-900">${escapeHtml(c.title)}</div>
-            <div class="text-[11px] text-zinc-600">${escapeHtml(c.desc)}</div>
+            <div class="text-[11px] font-medium text-zinc-600">${escapeHtml(c.desc)}</div>
           </button>
         `).join('');
 
         const devilHTML = devils.map((c, idx) => `
           <button type="button" onclick="pickOfflineHand('${isA ? 'A' : 'B'}', 'devil', ${idx})"
-            class="p-3 rounded-2xl brutal-btn text-left cursor-pointer space-y-1 ${pickedD === idx ? 'bg-rose-300 ring-2 ring-zinc-900' : 'bg-white'}">
-            <div class="text-xl">${c.emoji}</div>
+            class="p-3 rounded-2xl brutal-btn text-left cursor-pointer space-y-1 ${pickedD === idx ? 'bg-rose-300 ring-2 ring-zinc-900' : 'bg-white hover:bg-rose-50'}">
+            <div class="flex items-center justify-between">
+              <span class="text-xl">${c.emoji}</span>
+              ${pickedD === idx ? '<span class="px-1.5 py-0.5 rounded bg-zinc-900 text-yellow-300 text-[10px] font-black">已選</span>' : ''}
+            </div>
             <div class="font-black text-xs text-zinc-900">${escapeHtml(c.title)}</div>
-            <div class="text-[11px] text-zinc-600">${escapeHtml(c.desc)}</div>
+            <div class="text-[11px] font-medium text-zinc-600">${escapeHtml(c.desc)}</div>
           </button>
         `).join('');
 
         stage.innerHTML = `
           <div class="space-y-4">
-            <div class="flex items-center justify-between">
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b-2 border-zinc-900/15">
               <span class="px-3 py-1 rounded-xl border-2 border-zinc-900 text-xs font-black ${isA ? 'bg-sky-300 text-zinc-900' : 'bg-rose-300 text-zinc-900'}">
-                ${isA ? `🅰️ A 隊（${namesA}）` : `🅱️ B 隊（${namesB}）`} 秘密出牌
+                ${isA ? '🅰️ A 隊秘密選牌' : '🅱️ B 隊秘密選牌'}（${isA ? namesA : namesB}）
               </span>
-              <span class="text-xs font-bold text-zinc-500">你們軌道已有：${baseOwn.emoji} ${escapeHtml(baseOwn.title)}</span>
+              <span class="text-xs font-bold text-zinc-500">👑 司機：${escapeHtml(r.driver.name)}</span>
+            </div>
+
+            <div class="space-y-1.5">
+              <div class="text-xs font-black text-zinc-600">你們軌道上已公開的基礎天使牌：</div>
+              ${renderCardItemHTML(baseOwn, '😇 基礎無辜牌', 'bg-sky-300 text-zinc-900', 'angel-card-bg bg-sky-50')}
             </div>
 
             <div class="space-y-2">
-              <div class="text-xs sm:text-sm font-black text-sky-700">😇 選 1 張「天使牌」放自己軌道：</div>
+              <div class="text-xs sm:text-sm font-black text-sky-700">😇 第 1 步：選 1 張「天使牌」放上【${myTeamLabel}】</div>
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">${angelHTML}</div>
             </div>
 
             <div class="space-y-2">
-              <div class="text-xs sm:text-sm font-black text-rose-600">😈 選 1 張「惡魔牌」偷塞給對面軌道：</div>
+              <div class="text-xs sm:text-sm font-black text-rose-600">😈 第 2 步：選 1 張「惡魔牌」偷塞到【${oppTeamLabel}】</div>
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">${devilHTML}</div>
             </div>
 
             <button type="button" onclick="confirmOfflineTeamPick('${isA ? 'A' : 'B'}')"
               class="w-full py-4 px-6 rounded-2xl brutal-btn bg-yellow-300 hover:bg-yellow-200 text-zinc-900 font-black text-base cursor-pointer">
-              🙈 蓋牌鎖定！${isA ? '換交給 B 隊選牌' : '把手機放桌中央，公開兩條軌道辯論！'}
+              ✅ 鎖定並蓋牌${isA ? '，交給 B 隊！' : '，公開兩條軌道開始辯論！'}
             </button>
           </div>
         `;
         return;
       }
 
-      // debate 或 verdict
       const isVerdict = phase === 'verdict';
       const crashed = r.crashedTrack;
+      const maxOfflineRounds = getResolvedMaxRounds(offlineState.roundLimit, players.length);
+      const isFinalOfflineRound = maxOfflineRounds > 0 && r.roundNum >= maxOfflineRounds;
       const trolleyAnim = !isVerdict ? 'trolley-idle' : crashed === 'A' ? 'trolley-crash-A' : 'trolley-crash-B';
 
       stage.innerHTML = `
         <div class="space-y-5">
           <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b-2 border-zinc-900/15">
             <span class="px-3 py-1 rounded-full border-2 border-zinc-900 text-xs font-black ${isVerdict ? 'bg-rose-400 text-zinc-900' : 'bg-amber-300 text-zinc-900'}">
-              ${isVerdict ? `💥 電車撞向【${crashed} 軌道】！` : '🗣️ 現場法庭辯論！兩隊輪流向司機道德綁架！'}
+              ${isVerdict ? `💥 電車撞向【${crashed} 軌道】！` : `${formatRoundProgressText(r.roundNum, offlineState.roundLimit, players.length)}・🗣️ 現場法庭辯論！`}
             </span>
             <span class="text-xs font-black text-zinc-700">👑 司機：<strong class="text-rose-600">${escapeHtml(r.driver.name)}</strong></span>
           </div>
@@ -2079,11 +2308,17 @@
                 </button>
               </div>
             </div>
-          ` : `
-            <button type="button" onclick="startOfflineRound()" class="w-full py-4 px-6 rounded-2xl brutal-btn bg-emerald-400 hover:bg-emerald-300 text-zinc-900 font-black text-base cursor-pointer">
-              🔄 換下一位司機，開啟第 ${r.roundNum + 1} 回合！
-            </button>
-          `}
+          ` : (
+            isFinalOfflineRound ? `
+              <button type="button" onclick="setOfflinePhase('game_over')" class="w-full py-4 px-6 rounded-2xl brutal-btn bg-yellow-300 hover:bg-yellow-200 text-zinc-900 font-black text-base cursor-pointer">
+                🏆 查看最終結算排行榜！
+              </button>
+            ` : `
+              <button type="button" onclick="startOfflineRound()" class="w-full py-4 px-6 rounded-2xl brutal-btn bg-emerald-400 hover:bg-emerald-300 text-zinc-900 font-black text-base cursor-pointer">
+                🔄 換下一位司機，開啟第 ${r.roundNum + 1} 回合！
+              </button>
+            `
+          )}
         </div>
       `;
     }
